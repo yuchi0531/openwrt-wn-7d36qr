@@ -24,7 +24,7 @@
   - `macaddr_art_0`: ART `0x0` (base MAC)、`macaddr_art_6`: ART `0x6`
   - eth0 (PPE port 2) = ART `0x0`、eth1 (PPE port 1) = ART `0x6`、wifi0 = ART `0x0` + 2、wifi1 = ART `0x0` + 3
 - MDIO: RTL8221B `ethernet-phy@6` (reset GPIO 51, active low)、RTL8366SD `rtl8366sd@29` (`realtek,rtl8366sd`, reset GPIO 22, active low)。RTL8366SD は clause-22 PHY ではないため `ethernet-phy-*` compatible を付けず mdio_device として登録する
-- PPE: `port@2` (WAN, sgmii, inband) を `port@1` (LAN, 2500base-x fixed-link 2500M) より先に記述し、netdev を `eth0=WAN` / `eth1=LAN` に固定
+- PPE: `port@2` (WAN, 2500base-x, PHY の out-of-band link status) を `port@1` (LAN, 2500base-x fixed-link 2500M) より先に記述し、netdev を `eth0=WAN` / `eth1=LAN` に固定。RTL8221B は SerDes が 2500base-x (レートマッチング) で動作するため、初期 mode も 2500base-x にする (sgmii 開始だと初回リンクアップ時の interface 切替で phylink が link down のまま復帰しない)
 - Wi-Fi:
   - `wifi0` (IPQ5332 2.4G): `qcom,board-id = <0x42>`、`qcom,tgt-mem-mode = <2>`、`qcom,legacy-userpd-bootinfo`、`qcom,bdf-address-offset = <0x1400000>`、firmware `ath12k/IPQ5332/hw1.0/q6_fw1.mdt` + `iu_fw.mdt`
   - `wifi1` (QCN6432 5G): `qcom,board-id = <0x53>`、`qcom,tgt-mem-mode = <2>`、`qcom,legacy-userpd-bootinfo`、`qcom,bdf-address-offset = <0>`、firmware `ath12k/QCN6432/hw1.0/q6_fw2.mdt` + `iu_fw.mdt`
@@ -213,7 +213,7 @@ dmesg | grep -iE 'rtl8366sd|RTL8221B|qcom_ppe|ath12k|qmi'
 
 - RTL8366SD: `chip id 0x6642 version 0x0020`、`chipType4 8051 microcode loaded`、`port16 HSGMII 2.5G force-link configured`、`VLAN1 flat untagged forwarding configured`、`OCP PHY ID 0x001cc943`、`PHY0/1/2 admin enabled BMCR=0x1340`、`LED CFG0 before=0x7776` → `after=0x7777`、`RTL8366SD switch init done (chipType 4)`
 - WAN PHY: `PHY [90000.mdio-1:06] driver [RTL8221B-VB-CG 2.5Gbps PHY]`
-- PPE: `eth1: configuring for fixed/2500base-x link mode` → `Link is Up - 2.5Gbps/Full`、`eth0: configuring for inband/sgmii link mode`
+- PPE: `eth1: configuring for fixed/2500base-x link mode` → `Link is Up - 2.5Gbps/Full`、`eth0: configuring for phy/2500base-x link mode` → `Link is Up - 1Gbps/Full`
 - ath12k: `board_id 0x42` (IPQ5332) と `board_id 0x53` (QCN6432)、`QMI target memory mode 2 from device tree`、`fw_build_id ... WLAN.WBE.1.4-01734-QCAHKSWPL_SILICONZ-1`、両方 `qmi firmware ready`
 
 MAC と ART の対応:

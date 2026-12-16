@@ -339,8 +339,14 @@
 		 */
 		port@2 {
 			reg = <2>;
-			phy-mode = "sgmii";
-			managed = "in-band-status";
+			/* RTL8221B runs its SerDes as 2500base-x (with rate
+			 * matching) and reports that interface from
+			 * rtl822xb_update_interface(). Starting in SGMII makes
+			 * phylink switch to 2500base-x on the first link-up and
+			 * leaves the link down, so use the interface phylink will
+			 * settle on from the start. PHY status is out-of-band.
+			 */
+			phy-mode = "2500base-x";
 			nvmem-cells = <&macaddr_art_0 0>;
 			nvmem-cell-names = "mac-address";
 			pcs-handle = <&pcs1_ch0>;
