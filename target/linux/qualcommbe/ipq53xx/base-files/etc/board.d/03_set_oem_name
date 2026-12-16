@@ -9,6 +9,9 @@ gl.inet,gl-be3600)
 gl.inet,gl-be9300)
 	echo "gl-be9300" > /tmp/sysinfo/oem_name
 	;;
+iodata,wn-7d36qr)
+	echo "wn-7d36qr" > /tmp/sysinfo/oem_name
+	;;
 esac
 
 exit 0

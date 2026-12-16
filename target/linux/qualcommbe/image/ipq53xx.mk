@@ -134,6 +134,31 @@ define Device/glinet_gl-be3600
 endef
 TARGET_DEVICES += glinet_gl-be3600
 
+
+define Device/iodata_wn-7d36qr
+	$(call Device/FitImageLzma)
+	$(call Device/UbiFit)
+	DEVICE_VENDOR := I-O DATA
+	DEVICE_MODEL := WN-7D36QR
+	DEVICE_DTS := ipq5332-iodata-wn-7d36qr
+	# Stock U-Boot 2016.01 bootipq asks the kernel FIT for config@mi04.1-c2
+	# (verified in the 0:APPSBL strings and the stock FIT).
+	DEVICE_DTS_CONFIG := config@mi04.1-c2
+	SOC := ipq5332
+	SUPPORTED_DEVICES += iodata,wn-7d36qr qcom,ipq5332-ap-mi04.1-c2
+	BLOCKSIZE := 128k
+	PAGESIZE := 2048
+	KERNEL_INSTALL := 1
+	KERNEL_SIZE := 6096k
+	# rootfs MTD partition is 0x33c0000 (51.75 MiB); rootfs_1 is the fallback.
+	IMAGE_SIZE := 52992k
+	NAND_SIZE := 128m
+	DEVICE_PACKAGES := kmod-ath12k ath12k-firmware-ipq5332 \
+		ipq-wifi-iodata_wn-7d36qr kmod-qrtr-smd kmod-phy-realtek \
+		kmod-rtl8366sd
+endef
+TARGET_DEVICES += iodata_wn-7d36qr
+
 define Device/glinet_gl-be9300
 	$(call Device/FitImage)
 	$(call Device/EmmcImage)

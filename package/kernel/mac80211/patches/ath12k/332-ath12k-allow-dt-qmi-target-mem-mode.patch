@@ -1,0 +1,40 @@
+From: Maki <maki@example.com>
+Subject: [PATCH] wifi: ath12k: allow DT override of QMI mem_cfg_mode
+
+The IPQ5332 WN-7D36QR firmware advertises memory mode 2 via the vendor DTS
+property qcom,tgt-mem-mode. The driver only has a 0/1 enum used to index
+ath12k_mem_profile_based_param[], so keep ab->target_mem_mode for that
+lookup and pass the raw DT value through ab->qmi.target_mem_mode into the
+QMI host_cap mem_cfg_mode field (u8, TLV 0x1C).
+
+Signed-off-by: Maki <maki@example.com>
+---
+ drivers/net/wireless/ath/ath12k/qmi.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+--- a/drivers/net/wireless/ath/ath12k/qmi.c
++++ b/drivers/net/wireless/ath/ath12k/qmi.c
+@@ -4529,12 +4529,23 @@ skip:
+ int ath12k_qmi_init_service(struct ath12k_base *ab)
+ {
++	u32 mode;
+ 	int ret;
+ 
+ 	memset(&ab->qmi.target, 0, sizeof(struct target_info));
+ 	memset(&ab->qmi.target_mem, 0, sizeof(struct target_mem_chunk));
+ 	ab->qmi.ab = ab;
+ 
+ 	ab->qmi.target_mem_mode = ab->target_mem_mode;
++	if (!of_property_read_u32(ab->dev->of_node, "qcom,tgt-mem-mode", &mode)) {
++		if (mode <= U8_MAX) {
++			ab->qmi.target_mem_mode = mode;
++			ath12k_info(ab, "QMI target memory mode %u from device tree\n",
++				    mode);
++		} else {
++			ath12k_warn(ab, "ignoring invalid qcom,tgt-mem-mode %u\n",
++				    mode);
++		}
++	}
+ 	ret = qmi_handle_init(&ab->qmi.handle, ATH12K_QMI_RESP_LEN_MAX,
+ 			      &ath12k_qmi_ops, ath12k_qmi_msg_handlers);
+ 	if (ret < 0) {

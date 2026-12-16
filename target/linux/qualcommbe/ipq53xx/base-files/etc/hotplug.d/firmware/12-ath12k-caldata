@@ -21,6 +21,12 @@ case "$FIRMWARE" in
 	gl.inet,gl-be9300)
 		caldata_extract_mmc "0:ART" 0x1000 0x20000
 		;;
+	iodata,wn-7d36qr)
+		# 2.4 GHz block: ART 0x1000, exact factory caldata size 0xf800
+		# (verified against the live vendor IPQ5332/caldata.bin and the
+		# bdwlan.b42 size; the header length field at +0x8 is also 0xf800).
+		caldata_extract "0:art" 0x1000 0xf800
+		;;
 	esac
 	;;
 "ath12k/QCN6432/hw1.0/cal-ahb-soc@0:wifi-qcn6432.bin")
@@ -30,6 +36,14 @@ case "$FIRMWARE" in
 		# ftm.conf ("ap-mi04.1-c2,0053,1,75776,112640,0"). Region-sized for the
 		# same reason as above (the tested unit's block is 0x18800).
 		caldata_extract "0:art" 0x12800 0x1b800
+		;;
+	iodata,wn-7d36qr)
+		# QCN6432 (5 GHz) block: ART 0x12800, exact factory caldata size
+		# 0x18800 (verified against the live vendor qcn6432/caldata_1.b0053
+		# and bdwlan.b0053; header length at +0x8 is 0x18800). Vendor
+		# create_cfg_caldata.sh uses the bdwlan file size, not the ftm.conf
+		# region size, so take exactly the 0x18800-byte block.
+		caldata_extract "0:art" 0x12800 0x18800
 		;;
 	esac
 	;;

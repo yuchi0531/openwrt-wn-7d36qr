@@ -56,6 +56,12 @@ platform_do_upgrade() {
 		gl_be6500_remove_oem_rootfs || return 1
 		nand_do_upgrade "$1"
 		;;
+	iodata,wn-7d36qr)
+		CI_UBIPART="rootfs"
+		gl_be6500_remove_oem_rootfs || return 1
+		gl_remove_oem_wifi_fw || return 1
+		nand_do_upgrade "$1"
+		;;
 	gl.inet,gl-be9300)
 		CI_KERNPART="0:HLOS"
 		CI_ROOTPART="rootfs"
@@ -100,6 +106,13 @@ platform_check_image() {
 		;;
 	gl.inet,gl-be6500)
 		return 0
+		;;
+	iodata,wn-7d36qr)
+		if [ "$(get_magic_long "$1")" = "d00dfeed" ]; then
+			echo "This is a FIT/factory image (FIT), not a sysupgrade tar."
+			return 1
+		fi
+		nand_do_platform_check "iodata_wn-7d36qr" "$1"
 		;;
 	gl.inet,gl-be9300)
 		glinet_emmc_check_image "$1"

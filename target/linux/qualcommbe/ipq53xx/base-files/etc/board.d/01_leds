@@ -12,6 +12,13 @@ case "$board" in
 ubnt,u7-pro-xgs)
 	ucidef_set_led_wlan "wifi" "wifi" "blue:wlan" "phy0radio"
 	;;
+iodata,wn-7d36qr)
+	ucidef_set_led_wlan "wlan2g" "2.4GHz" "green:wlan2g" "phy0tpt"
+	ucidef_set_led_wlan "wlan5g" "5GHz" "green:wlan5g" "phy1tpt"
+	ucidef_set_led_netdev "internet" "Internet" "green:internet" "eth0" \
+		"tx rx link_10 link_100 link_1000 link_2500"
+	ucidef_set_led_default "router" "Router" "green:router" 1
+	;;
 esac
 
 board_config_flush

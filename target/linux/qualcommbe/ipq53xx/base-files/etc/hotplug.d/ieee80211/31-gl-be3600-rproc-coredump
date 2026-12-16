@@ -13,7 +13,7 @@
 
 . /lib/functions.sh
 case "$(board_name)" in
-gl.inet,gl-be3600) ;;
+gl.inet,gl-be3600|iodata,wn-7d36qr) ;;
 *) exit 0 ;;
 esac
 

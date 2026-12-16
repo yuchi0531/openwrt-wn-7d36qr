@@ -15,6 +15,18 @@ ipq53xx_setup_interfaces()
 	ubnt,u7-pro-xgs)
 		ucidef_set_interface_lan "lan"
 		;;
+	iodata,wn-7d36qr)
+		# WAN is PPE port 2 (eth0) with the RTL8221B 2.5G PHY.
+		# LAN is eth1 (PPE port 1 fixed-link to the RTL8366SD switch,
+		# configured by kmod-rtl8366sd).
+		ucidef_set_interface_lan "eth1"
+		ucidef_set_interface_wan "eth0"
+		# Japanese model; ART 0x88 is unprogrammed (0xff).
+		ucidef_set_country "JP"
+		# ART 0x0 holds the WAN/eth0 MAC, 0x6 the LAN/eth1 MAC.
+		wan_mac=$(mtd_get_mac_binary "0:art" 0x0)
+		[ -n "$wan_mac" ] && ucidef_set_label_macaddr "$wan_mac"
+		;;
 	gl.inet,gl-be3600)
 		ucidef_set_interfaces_lan_wan "lan" "wan"
 		# The ports take their addresses from the ART nvmem cell in the
