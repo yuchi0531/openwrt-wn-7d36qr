@@ -20,7 +20,8 @@ endef
 define KernelPackage/rtl8366sd/description
   Minimal non-DSA MDIO driver for the Realtek RTL8366SD switch family:
   reset, chip detection, chipType4 init, HSGMII 2.5G port16 fixed link,
-  flat VLAN1 forwarding, PHY admin enable and OCP access helpers.
+  flat VLAN1 forwarding, PHY admin enable, OCP access helpers and
+  external LAN link speed reporting through the PPE CPU port ethtool ops.
 endef
 
 define Build/Compile

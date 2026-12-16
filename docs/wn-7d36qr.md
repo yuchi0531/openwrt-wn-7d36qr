@@ -52,7 +52,7 @@
 
 ### base-files
 
-- `etc/board.d/01_leds`: wlan2g=`phy0tpt`、wlan5g=`phy1tpt`、internet=`eth0` netdev (`tx rx link_10 link_100 link_1000 link_2500`)、router default on。status1/status2 は DTS のみで trigger 未設定
+- `etc/board.d/01_leds`: wlan2g=`phy0radio`、wlan5g=`phy1radio` (ath12k は `phyNtpt` トリガを登録しないため利用可能な `phyNradio` を使用)、internet=`eth0` netdev (`tx rx link_10 link_100 link_1000 link_2500`)、router default on。status1/status2 は DTS のみで trigger 未設定
 - `etc/board.d/02_network`: `lan=eth1`、`wan=eth0`、country `JP` (ART `0x88` は未書き込みの `0xff` のため固定)、label MAC は ART `0x0` (eth0)
 - `etc/board.d/03_set_oem_name`: `/tmp/sysinfo/oem_name` に `wn-7d36qr`
 - `etc/hotplug.d/firmware/12-ath12k-caldata`: `0:art` から caldata を抽出
@@ -77,6 +77,7 @@
 - VLAN1 flat untagged forwarding (全有効 port、PVID=1、egress untagged、ingress/egress VLAN filter)
 - LAN PHY0/1/2 の admin enable (OCP 経由で BMCR bit11 clear / bit9 set。OCP PHY ID `0x001cc943`)
 - LED CFG0 (`0x1b0e`) の bit0 を設定
+- 外部 LAN PHY のリンク状態 (OCP `0xa434` の link/duplex/speed) を読み取り、PPE CPU ポート (`eth1`、fixed-link 2500base-x) の `ethtool_ops.get_link_ksettings` をラップして実リンク速度を返す。LuCI で `eth1` が内部 2.5G ではなく接続中の LAN ポート速度 (例: 1Gbps) と表示される。PHY0/1/2 の状態は sysfs `port_status` で確認できる
 
 ### ath12k パッチ・ファームウェア・board data
 
@@ -202,7 +203,7 @@ ls /sys/class/leds
 for l in /sys/class/leds/*; do echo "$l $(cat $l/trigger)"; done
 ```
 
-- 期待値: `green:wlan2g`, `green:wlan5g`, `green:internet`, `green:router`, `green:status1`, `green:status2`。wlan2g/wlan5g は `phy0tpt`/`phy1tpt`、internet は `eth0` netdev trigger、router は default on、status1/status2 は trigger 未設定。
+- 期待値: `green:wlan2g`, `green:wlan5g`, `green:internet`, `green:router`, `green:status1`, `green:status2`。wlan2g/wlan5g は `phy0radio`/`phy1radio`、internet は `eth0` netdev trigger、router は default on、status1/status2 は trigger 未設定。
 
 dmesg 確認:
 

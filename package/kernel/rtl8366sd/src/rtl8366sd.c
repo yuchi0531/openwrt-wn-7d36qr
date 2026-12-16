@@ -15,6 +15,12 @@
 
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/ethtool.h>
+#include <linux/linkmode.h>
+#include <linux/netdevice.h>
+#include <linux/net_namespace.h>
+#include <linux/notifier.h>
+#include <linux/rtnetlink.h>
 #include <linux/gpio/consumer.h>
 #include <linux/mdio.h>
 #include <linux/module.h>
@@ -22,6 +28,7 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/slab.h>
+#include <linux/sysfs.h>
 
 #define RTL8366SD_REG_PAGE		0x1f
 #define RTL8366SD_REG_ADDR		0x17
@@ -42,6 +49,10 @@ struct rtl8366sd_priv {
 	struct mutex lock;
 	u16 chip_id;
 	u8 chip_type;
+	struct net_device *cpu_netdev;
+	const struct ethtool_ops *orig_ethtool_ops;
+	struct ethtool_ops ethtool_ops;
+	struct notifier_block netdev_nb;
 };
 
 struct rtl8366sd_sds_pair {
@@ -452,6 +463,225 @@ static int rtl8366sd_phy_admin_enable(struct rtl8366sd_priv *priv)
 	return 0;
 }
 
+struct rtl8366sd_link_state {
+	bool link;
+	int speed;
+	int duplex;
+};
+
+static int rtl8366sd_speed_from_phy(u16 stat)
+{
+	/* OCP 0xa434: bit2 link, bit3 duplex, bits[5:4] speed */
+	switch ((stat >> 4) & 0x3) {
+	case 0:
+		return 10;
+	case 1:
+		return 100;
+	case 2:
+		return 1000;
+	default:
+		return 0;
+	}
+}
+
+/* Read the RTL8366SD UTP PHY link status and collapse the LAN ports to the
+ * link state visible on the PPE CPU port (the external RJ45 link speed is
+ * what users expect to see, not the internal 2.5G CPU link).
+ */
+static int rtl8366sd_get_switch_link(struct rtl8366sd_priv *priv,
+				     struct rtl8366sd_link_state *st)
+{
+	int p, ret, ok = 0;
+
+	st->link = false;
+	st->speed = 0;
+	st->duplex = DUPLEX_UNKNOWN;
+
+	mutex_lock(&priv->lock);
+	for (p = 0; p < 3; p++) {
+		u16 stat;
+		int speed;
+
+		ret = rtl8366sd_ocp_read(priv, p, 0xa434, &stat);
+		if (ret)
+			continue;
+		ok++;
+		if (!(stat & BIT(2)))
+			continue;
+		speed = rtl8366sd_speed_from_phy(stat);
+		if (!speed)
+			continue;
+		if (speed > st->speed) {
+			st->speed = speed;
+			st->duplex = (stat & BIT(3)) ? DUPLEX_FULL : DUPLEX_HALF;
+		}
+		st->link = true;
+	}
+	mutex_unlock(&priv->lock);
+
+	return ok ? 0 : -EIO;
+}
+
+static void rtl8366sd_set_utp_link_modes(struct ethtool_link_ksettings *cmd)
+{
+	ethtool_link_ksettings_zero_link_mode(cmd, supported);
+	ethtool_link_ksettings_zero_link_mode(cmd, advertising);
+
+	ethtool_link_ksettings_add_link_mode(cmd, supported, 10baseT_Half);
+	ethtool_link_ksettings_add_link_mode(cmd, supported, 10baseT_Full);
+	ethtool_link_ksettings_add_link_mode(cmd, supported, 100baseT_Half);
+	ethtool_link_ksettings_add_link_mode(cmd, supported, 100baseT_Full);
+	ethtool_link_ksettings_add_link_mode(cmd, supported, 1000baseT_Half);
+	ethtool_link_ksettings_add_link_mode(cmd, supported, 1000baseT_Full);
+
+	ethtool_link_ksettings_add_link_mode(cmd, advertising, 10baseT_Half);
+	ethtool_link_ksettings_add_link_mode(cmd, advertising, 10baseT_Full);
+	ethtool_link_ksettings_add_link_mode(cmd, advertising, 100baseT_Half);
+	ethtool_link_ksettings_add_link_mode(cmd, advertising, 100baseT_Full);
+	ethtool_link_ksettings_add_link_mode(cmd, advertising, 1000baseT_Half);
+	ethtool_link_ksettings_add_link_mode(cmd, advertising, 1000baseT_Full);
+}
+
+static int rtl8366sd_get_link_ksettings(struct net_device *netdev,
+					struct ethtool_link_ksettings *cmd)
+{
+	struct rtl8366sd_priv *priv = container_of(netdev->ethtool_ops,
+						   struct rtl8366sd_priv,
+						   ethtool_ops);
+	struct rtl8366sd_link_state st;
+	int ret;
+
+	if (!priv->orig_ethtool_ops ||
+	    !priv->orig_ethtool_ops->get_link_ksettings)
+		return -EOPNOTSUPP;
+
+	ret = priv->orig_ethtool_ops->get_link_ksettings(netdev, cmd);
+	if (ret)
+		return ret;
+
+	if (!rtl8366sd_get_switch_link(priv, &st)) {
+		rtl8366sd_set_utp_link_modes(cmd);
+		ethtool_link_ksettings_zero_link_mode(cmd, lp_advertising);
+		if (st.link && st.speed > 0) {
+			cmd->base.speed = st.speed;
+			cmd->base.duplex = st.duplex;
+			cmd->base.autoneg = AUTONEG_ENABLE;
+		} else {
+			cmd->base.speed = SPEED_UNKNOWN;
+			cmd->base.duplex = DUPLEX_UNKNOWN;
+		}
+	}
+
+	return ret;
+}
+
+static bool rtl8366sd_is_cpu_port_netdev(struct net_device *dev)
+{
+	struct device_node *np = dev_of_node(&dev->dev);
+	struct device_node *fixed;
+	const char *mode;
+	u32 speed;
+	bool match = false;
+
+	if (!np)
+		return false;
+
+	if (of_property_read_string(np, "phy-mode", &mode) ||
+	    strcmp(mode, "2500base-x"))
+		return false;
+
+	fixed = of_get_child_by_name(np, "fixed-link");
+	if (!fixed)
+		return false;
+
+	if (!of_property_read_u32(fixed, "speed", &speed) && speed == 2500)
+		match = true;
+
+	of_node_put(fixed);
+	return match;
+}
+
+static void rtl8366sd_hook_netdev(struct rtl8366sd_priv *priv,
+				  struct net_device *dev)
+{
+	if (priv->cpu_netdev)
+		return;
+	if (!dev->ethtool_ops || !rtl8366sd_is_cpu_port_netdev(dev))
+		return;
+
+	priv->orig_ethtool_ops = dev->ethtool_ops;
+	memcpy(&priv->ethtool_ops, priv->orig_ethtool_ops,
+	       sizeof(priv->ethtool_ops));
+	priv->ethtool_ops.get_link_ksettings = rtl8366sd_get_link_ksettings;
+	WRITE_ONCE(dev->ethtool_ops, &priv->ethtool_ops);
+	priv->cpu_netdev = dev;
+	dev_info(&priv->mdev->dev,
+		 "reporting external LAN link state through %s\n", dev->name);
+}
+
+static void rtl8366sd_unhook_netdev(struct rtl8366sd_priv *priv,
+				    struct net_device *dev)
+{
+	if (priv->cpu_netdev != dev)
+		return;
+	if (dev->ethtool_ops == &priv->ethtool_ops)
+		WRITE_ONCE(dev->ethtool_ops, priv->orig_ethtool_ops);
+	priv->cpu_netdev = NULL;
+	priv->orig_ethtool_ops = NULL;
+}
+
+static int rtl8366sd_netdev_event(struct notifier_block *nb,
+				  unsigned long event, void *ptr)
+{
+	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+	struct rtl8366sd_priv *priv = container_of(nb, struct rtl8366sd_priv,
+						   netdev_nb);
+
+	if (event == NETDEV_REGISTER)
+		rtl8366sd_hook_netdev(priv, dev);
+	else if (event == NETDEV_UNREGISTER)
+		rtl8366sd_unhook_netdev(priv, dev);
+
+	return NOTIFY_DONE;
+}
+
+static ssize_t port_status_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct mdio_device *mdev = to_mdio_device(dev);
+	struct rtl8366sd_priv *priv = mdiodev_get_drvdata(mdev);
+	ssize_t len = 0;
+	int p;
+
+	if (!priv)
+		return -ENODEV;
+
+	mutex_lock(&priv->lock);
+	for (p = 0; p < 3; p++) {
+		u16 phystat = 0;
+		int ret, link, speed;
+
+		ret = rtl8366sd_ocp_read(priv, p, 0xa434, &phystat);
+		link = !ret ? ((phystat >> 2) & 1) : -1;
+		speed = link > 0 ? rtl8366sd_speed_from_phy(phystat) : -1;
+		len += sysfs_emit_at(buf, len,
+			"phy%d: link=%d speed=%d duplex=%s stat=0x%04x\n",
+			p, link, speed,
+			link > 0 ? (((phystat >> 3) & 1) ? "full" : "half") : "none",
+			phystat);
+	}
+	mutex_unlock(&priv->lock);
+
+	return len;
+}
+static DEVICE_ATTR_RO(port_status);
+
+static struct attribute *rtl8366sd_attrs[] = {
+	&dev_attr_port_status.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(rtl8366sd);
+
 /* 1545-byte 8051 microcode table from the vendor chipType4 init
  * (written to SMI registers 0xe000..0xe608).
  */
@@ -703,12 +933,34 @@ static int rtl8366sd_mdio_probe(struct mdio_device *mdev)
 out:
 	mutex_unlock(&priv->lock);
 
+	/* Hook ethtool link settings of the PPE fixed-link port, if it is
+	 * already registered (on module reload); otherwise the netdev
+	 * notifier will pick it up when the ethernet driver registers it.
+	 */
+	priv->netdev_nb.notifier_call = rtl8366sd_netdev_event;
+	register_netdevice_notifier(&priv->netdev_nb);
+	rtnl_lock();
+	{
+		struct net_device *dev;
+
+		for_each_netdev(&init_net, dev)
+			rtl8366sd_hook_netdev(priv, dev);
+	}
+	rtnl_unlock();
+
 	/* Do not fail probe hard on MDIO/init errors. */
 	return 0;
 }
 
 static void rtl8366sd_mdio_remove(struct mdio_device *mdev)
 {
+	struct rtl8366sd_priv *priv = mdiodev_get_drvdata(mdev);
+
+	unregister_netdevice_notifier(&priv->netdev_nb);
+	rtnl_lock();
+	if (priv->cpu_netdev)
+		rtl8366sd_unhook_netdev(priv, priv->cpu_netdev);
+	rtnl_unlock();
 }
 
 static const struct of_device_id rtl8366sd_of_match[] = {
@@ -721,6 +973,7 @@ static struct mdio_driver rtl8366sd_mdio_driver = {
 	.mdiodrv.driver = {
 		.name = "rtl8366sd",
 		.of_match_table = rtl8366sd_of_match,
+		.dev_groups = rtl8366sd_groups,
 	},
 	.probe = rtl8366sd_mdio_probe,
 	.remove = rtl8366sd_mdio_remove,
